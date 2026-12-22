@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% block title %}Νέος πελάτης{% endblock %}
+{% block content %}
+<a class="back" href="/office/">← Όλοι οι πελάτες</a>
+<div class="page-title"><span class="eyebrow">ΓΡΑΦΕΙΟ</span><h1>Νέος πελάτης {% tip "Δημιουργείται ο χώρος του πελάτη και τον αναλαμβάνει όλο το προσωπικό. Ο ιδιοκτήτης παίρνει αμέσως email με τον σύνδεσμο ενεργοποίησης και τα βήματα: λήψη της εφαρμογής για Windows ή άνοιγμα στο κινητό, και ενεργοποίηση με PIN 6 ψηφίων που επιλέγει ο ίδιος." %}</h1></div>
+<div class="two-columns"><section class="card"><form method="post" action="/office/clients/" data-async>{% csrf_token %}
+<label>Επωνυμία<input name="name" required maxlength="180" autocomplete="off"></label>
+<label>ΑΦΜ {% tip "Ελέγχεται σε κάθε αναφορά: το αρχείο πρέπει να γράφει αυτόν τον ΑΦΜ, ώστε να μη σταλεί ποτέ αρχείο σε λάθος πελάτη." %}<input name="afm" required inputmode="numeric" pattern="[0-9]{9}" maxlength="9" autocomplete="off"></label>
+<label>Email ιδιοκτήτη {% tip "Εδώ στέλνεται η πρόσκληση. Πείτε στον πελάτη ότι θα έρθει: είναι το μόνο email με σύνδεσμο που του στέλνουμε, και έτσι ξέρει ότι είναι γνήσιο." %}<input name="owner_email" type="email" required autocomplete="off"></label>
+<label>ΚΑΔ, προαιρετικά {% tip "Οι κωδικοί δραστηριότητας, χωρισμένοι με κόμμα. Με αυτούς ταιριάζουμε ειδήσεις και προγράμματα χρηματοδότησης στον πελάτη." %}<input name="kads" inputmode="numeric" placeholder="π.χ. 4711, 5610"></label>
+<button>Δημιουργία πελάτη και αποστολή πρόσκλησης</button></form><div class="form-result" aria-live="polite"></div></section>
+<aside class="card"><h2>Τι γίνεται μετά</h2><ol class="steps"><li>Ο ιδιοκτήτης ανοίγει τον σύνδεσμο από το email, στον υπολογιστή ή στο κινητό.</li><li>Στον υπολογιστή κατεβάζει την εφαρμογή για Windows· στο κινητό ενεργοποιεί στη σελίδα και την προσθέτει στην αρχική οθόνη.</li><li>Επιλέγει ένα PIN 6 ψηφίων για τη συσκευή του. Βλέπετε στην επισκόπηση του πελάτη ότι ενεργοποιήθηκε.</li></ol><p class="muted">Ο σύνδεσμος λειτουργεί μία φορά και λήγει σε 3 ημέρες. Κάθε άτομο έχει έως δύο συσκευές. Αν δεν έρθει το email, αντιγράψτε τον σύνδεσμο που εμφανίζεται εδώ και δώστε τον στον ίδιο.</p></aside></div>
+{% endblock %}

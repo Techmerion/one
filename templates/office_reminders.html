@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}Αποστολές{% endblock %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">ΠΕΛΑΤΗΣ · {{ business.name }}</span><h1>Αποστολές {% tip "Κάθε ειδοποίηση μία φορά, όσα άτομα και κανάλια κι αν την πήραν. Για κάθε κανάλι φαίνεται τι έγινε: στάλθηκε, παραδόθηκε, ανοίχτηκε ή όχι. Το κείμενο είναι πάντα σταθερό και δεν γράφει περιεχόμενο· τα στοιχεία τα βλέπει ο πελάτης μόνο μέσα στην εφαρμογή." %}</h1></div>
+<div class="toolbar"><form method="post" action="/b/{{ business.id }}/office/reminders/run/" data-async>{% csrf_token %}<button class="secondary">Αποστολή υπενθυμίσεων τώρα</button></form>{% tip "Οι υπενθυμίσεις προθεσμιών φεύγουν μόνες τους τις εργάσιμες ημέρες στις 9:00. Αυτό το κουμπί ετοιμάζει τώρα όσες έχουν ήδη φτάσει την ώρα τους· φεύγουν με τις υπόλοιπες ειδοποιήσεις, εκτός ωρών ησυχίας." %}</div>
+<section aria-labelledby="client-title"><h2 class="list-heading" id="client-title">Προς τον πελάτη {% tip "Ό,τι στείλαμε στους ανθρώπους του πελάτη: προθεσμίες, νέες αναφορές, απαντήσεις, αποφάσεις, ενημερώσεις." %}</h2>{% include "_notices.html" with notices=to_client %}</section>
+<section aria-labelledby="office-title"><h2 class="list-heading" id="office-title">Προς το γραφείο {% tip "Ό,τι ειδοποίησε το προσωπικό του γραφείου για αυτόν τον πελάτη: νέα μηνύματα, απαντήσεις σε προθεσμίες, αναφορές που σταμάτησαν." %}</h2>{% include "_notices.html" with notices=to_office %}</section>
+{% endblock %}

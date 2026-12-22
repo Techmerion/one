@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Σήμερα{% endblock %}
+{% block main_class %} class="b-page today"{% endblock %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">ΜΙΑ ΚΑΘΑΡΗ ΕΙΚΟΝΑ</span><h1>Σήμερα, στον χώρο σας.</h1><p>Τα νούμερά σας, το ημερολόγιό σας και ό,τι χρειάζεται από εσάς.</p></div>
+<div class="today-top{% if "reports" not in membership.rights %} solo{% endif %}">{% if "reports" in membership.rights %}{% if picture %}{% include "_picture.html" %}{% else %}<section class="box picture kpi-empty" aria-labelledby="picture-title"><div class="box-head"><h2 id="picture-title">Τα νούμερά σας</h2></div><p class="box-text">Τα έσοδα, τα έξοδα και ο ΦΠΑ κάθε περιόδου θα εμφανίζονται εδώ μόλις τα περάσει το γραφείο.</p></section>{% endif %}{% endif %}
+{% include "_calendar.html" %}</div>
+{% if latest %}<section class="box latest-report" aria-labelledby="latest-title"><div class="box-head"><h2 id="latest-title">Η τελευταία αναφορά</h2><a href="/b/{{ business.id }}/numbers/">Όλες οι αναφορές →</a></div><p class="box-text"><a href="/b/{{ business.id }}/numbers/{{ latest.id }}/"><strong>{{ latest.display_title }}</strong> →</a><br>Περίοδος: {{ latest.period|period_label }} · Δημοσιεύτηκε στις <span class="mono">{{ latest.published_at|date:"d/m/Y" }}</span></p></section>{% endif %}
+{% include "_pending.html" %}
+{% endblock %}

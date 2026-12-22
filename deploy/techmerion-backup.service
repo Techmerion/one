@@ -1,0 +1,15 @@
+[Unit]
+Description=Encrypted Techmerion PostgreSQL and ciphertext backup (dedicated backup image and role)
+OnFailure=techmerion-alert@%n.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/techmerion
+# backup.env: PG* for the read-only backup role, S3 read-only key, RESTIC_REPOSITORY, BACKUP_HEARTBEAT_URL and
+# RESTIC_PASSWORD_FILE=/run/secrets/backup/restic-password (host: /run/techmerion/backup-secrets/, owner uid 10002,
+# mode 0400, mounted read-only by compose). The work directory keeps each run's bundle until restic has stored and checked it.
+ExecStart=/usr/bin/docker compose --env-file /run/techmerion/release.env -f deploy/compose.production.yml --profile backup run --rm backup
+# Only after a backup that succeeded: recorded for the status page, as the worker role (the backup's own role only
+# reads). core/heartbeat.py; a backup older than 30 hours shows there and in ops_report.
+ExecStartPost=/usr/bin/docker compose --env-file /run/techmerion/release.env -f deploy/compose.production.yml --profile monitor run --rm monitor python manage.py heartbeat backup
+NoNewPrivileges=true
+PrivateTmp=true

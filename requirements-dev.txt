@@ -1,0 +1,4 @@
+-r requirements-test.txt
+# Local development only (Windows has no Docker here): bundled PostgreSQL + timezone data.
+pgserver>=0.1,<1
+tzdata>=2024.1

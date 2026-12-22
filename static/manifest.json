@@ -1,0 +1,18 @@
+{
+  "id": "/",
+  "name": "Τεκμήριον One",
+  "short_name": "Τεκμήριον",
+  "description": "Ο ιδιωτικός χώρος συνεργασίας σας με το γραφείο.",
+  "lang": "el",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F4F5F2",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "/static/icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}

@@ -1,0 +1,9 @@
+[Unit]
+Description=Techmerion operations report (counts and ages only; exit 2 = threshold crossed)
+OnFailure=techmerion-alert@%n.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/techmerion
+ExecStart=/usr/bin/docker compose --env-file /run/techmerion/release.env -f deploy/compose.production.yml --profile monitor run --rm monitor
+NoNewPrivileges=true
+PrivateTmp=true

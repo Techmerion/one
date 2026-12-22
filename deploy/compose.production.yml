@@ -1,0 +1,148 @@
+name: techmerion-production
+# Provision EU managed PostgreSQL (PITR), private EU S3 and vault secrets BEFORE this runs.
+# Run it as `docker compose --env-file /run/techmerion/release.env -f deploy/compose.production.yml`: release.env
+# names the reviewed image digests (PORTAL_IMAGE, BACKUP_IMAGE, AIWORKER_IMAGE, CLAMAV_IMAGE, NGINX_IMAGE),
+# VPN_LISTEN_IP and PUBLIC_HOST (the domain). Compose reads all of them for any one service.
+services:
+  app:
+    image: ${PORTAL_IMAGE:?supply reviewed image digest}
+    env_file: /run/techmerion/app.env
+    user: '10001:10001'
+    read_only: true
+    # One process with eight threads: a slow upload, download or storage read holds one thread, not half the server
+    # (two sync workers did). One process, not two, because the file budget that keeps memory under the limit is counted
+    # per process (config/settings.py, FILE_MEMORY_BUDGET); /tmp is memory too, sized for what that budget lets in.
+    tmpfs: ['/tmp:mode=1777,size=160m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    command: sh -c 'python manage.py check_security && python manage.py collectstatic --clear --noinput && exec gunicorn config.wsgi:application --no-control-socket --bind 0.0.0.0:8000 --worker-class gthread --workers 1 --threads 8 --timeout 60 --access-logfile /dev/null'
+    # Read-only secret files: the database CA (PGSSLROOTCERT=/run/secrets/db/ca.crt).
+    # To offer the signed Windows MSIX via /app/windows/, mount the host file read-only at
+    # /opt/techmerion/windows/TechmerionOne.msix and set WINDOWS_APP_FILE to that path in app.env.
+    volumes: [staticfiles:/app/staticfiles, '/run/techmerion/db-ca:/run/secrets/db:ro']
+    depends_on: {clamav: {condition: service_healthy}}
+    mem_limit: 768m
+    expose: ['8000']
+    restart: unless-stopped
+    networks: [backend]
+  worker:
+    # Files only: a slow scan or extraction must not hold up a deadline notice.
+    image: ${PORTAL_IMAGE:?supply reviewed image digest}
+    env_file: /run/techmerion/app.env
+    command: sh -c 'python manage.py check_security && exec python manage.py procrastinate worker --queues=files --delete-jobs=successful'
+    stop_grace_period: 2m  # a stop lets the scan in hand finish; a killed one would hold its file's lock
+    volumes: ['/run/techmerion/db-ca:/run/secrets/db:ro']
+    depends_on: {clamav: {condition: service_healthy}}
+    mem_limit: 512m  # a hostile file can only crash this worker, never starve the host (as the test copy)
+    user: '10001:10001'
+    read_only: true
+    tmpfs: ['/tmp:mode=1777,size=256m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [backend]
+  courier:
+    image: ${PORTAL_IMAGE:?supply reviewed image digest}
+    env_file: /run/techmerion/app.env
+    command: sh -c 'python manage.py check_security --no-scanner && exec python manage.py procrastinate worker --queues=delivery --delete-jobs=successful --shutdown-graceful-timeout=0'
+    stop_grace_period: 1m  # the send in hand finishes (SMTP gives up after 20 s) and no other starts
+    volumes: ['/run/techmerion/db-ca:/run/secrets/db:ro']
+    mem_limit: 256m
+    user: '10001:10001'
+    read_only: true
+    tmpfs: ['/tmp:mode=1777,size=64m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [backend]
+  sweep:
+    image: ${PORTAL_IMAGE:?supply reviewed image digest}
+    # sweep.env sets PGUSER=techmerion_worker and its PGPASSWORD: the only process allowed to list business ids.
+    env_file: [/run/techmerion/app.env, /run/techmerion/sweep.env]
+    command: sh -c 'python manage.py check_security && exec python manage.py sweep --loop' 
+    volumes: ['/run/techmerion/db-ca:/run/secrets/db:ro']
+    depends_on: {clamav: {condition: service_healthy}}
+    mem_limit: 256m
+    user: '10001:10001'
+    read_only: true
+    tmpfs: ['/tmp:mode=1777,size=128m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    networks: [backend]
+  backup:
+    # Not a long-running service: the daily timer runs it (deploy/techmerion-backup.service). Separate image, uid,
+    # role and credentials; never the app's env file.
+    image: ${BACKUP_IMAGE:?supply reviewed backup image digest}
+    profiles: [backup]
+    env_file: /run/techmerion/backup.env
+    read_only: true
+    tmpfs: ['/tmp:mode=1777,size=256m']
+    # backup.env sets RESTIC_PASSWORD_FILE=/run/secrets/backup/restic-password (and any key files) under this
+    # read-only mount; the host directory holds only backup secrets, readable by uid 10002.
+    # /var/lib/techmerion-backup: owner uid 10002, mode 0700, on an encrypted host volume. Each run's bundle is
+    # deleted once restic has stored and checked it; failed runs are pruned after BACKUP_STAGING_KEEP_HOURS.
+    volumes: ['/var/lib/techmerion-backup:/work', '/run/techmerion/backup-secrets:/run/secrets/backup:ro',
+              '/run/techmerion/db-ca:/run/secrets/db:ro']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    networks: [backend]
+  monitor:
+    # Run every 5 minutes by deploy/techmerion-monitor.timer. Worker role (it lists active businesses).
+    image: ${PORTAL_IMAGE:?supply reviewed image digest}
+    profiles: [monitor]
+    env_file: [/run/techmerion/app.env, /run/techmerion/sweep.env]
+    command: python manage.py ops_report
+    volumes: ['/run/techmerion/db-ca:/run/secrets/db:ro']
+    mem_limit: 256m
+    user: '10001:10001'
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    networks: [backend]
+  aiworker:
+    # The text, voice and video jobs (all off until the office switches one on). Started
+    # with --profile ai once /run/techmerion/ai holds its worker token and model keys. No database or storage
+    # credentials: it reaches the hub only through the edge's private listener, by the name its certificate holds.
+    image: ${AIWORKER_IMAGE:?supply reviewed AI worker image digest}
+    profiles: [ai]
+    env_file: /run/techmerion/aiworker.env
+    volumes: ['/run/techmerion/ai:/run/secrets/ai:ro']
+    extra_hosts: ['${PUBLIC_HOST:?the public domain}:172.30.0.10']
+    depends_on: [edge]
+    mem_limit: 1g
+    user: '10001:10001'
+    read_only: true
+    tmpfs: ['/tmp:mode=1777,size=512m']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+    # Fixed, so the app trusts worker routes from this address only (PRIVATE_WORKER_NETWORKS=172.30.0.11/32).
+    networks: {backend: {ipv4_address: 172.30.0.11}}
+  clamav:
+    image: ${CLAMAV_IMAGE:?supply reviewed ClamAV image digest}
+    environment: {CLAMD_CONF_ConcurrentDatabaseReload: 'no'}  # one copy of the signatures in memory, not two
+    volumes: [clamdata:/var/lib/clamav]
+    # The app's start-up check needs PONG, so ClamAV must be up (and its signatures loaded) first.
+    healthcheck: {test: ['CMD', 'clamdcheck.sh'], interval: 30s, timeout: 10s, retries: 20, start_period: 300s}
+    mem_limit: 2500m
+    restart: unless-stopped
+    networks: [backend]
+  edge:
+    image: ${NGINX_IMAGE:?supply reviewed nginx image digest}
+    ports: ['443:443', '${VPN_LISTEN_IP:?private network address}:8443:8443']
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - /run/techmerion/tls:/etc/techmerion/tls:ro
+    # Uploads and downloads that nginx buffers to disk are plaintext: keep them in memory only.
+    tmpfs: ['/var/cache/nginx:mode=1777,size=256m']
+    # Pinned so the app can trust only this address for X-Real-IP (TRUSTED_PROXY_NETWORKS=172.30.0.10/32).
+    mem_limit: 384m
+    networks: {backend: {ipv4_address: 172.30.0.10}}
+    restart: unless-stopped
+networks:
+  backend:
+    # Automatic addresses from the upper half only, so no container can take the edge's or the AI worker's.
+    ipam: {config: [{subnet: 172.30.0.0/24, ip_range: 172.30.0.128/25}]}
+volumes: {clamdata: {}, staticfiles: {}}

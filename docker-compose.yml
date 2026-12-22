@@ -1,0 +1,69 @@
+# A demo on this computer, with made-up data only:
+#
+#     docker compose up
+#
+# Then open the links it prints (again: `docker compose up welcome`). Nothing is needed first: the first start makes its
+# own random keys and passwords and keeps them in the `runtime` volume. Reached from this computer only; emails are
+# written to files and no AI, payment or other outside service is contacted (ClamAV fetches its virus signatures).
+# `docker compose down --volumes` removes it with its data.
+#
+# Not for real clients: that is deploy/compose.production.yml.
+name: one-demo
+x-app: &app
+  image: one-demo-app
+  build: {context: ., dockerfile: deploy/Dockerfile}
+  volumes: ['runtime:/app/.runtime']
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+services:
+  setup:
+    <<: *app
+    network_mode: none
+    command: sh -c 'test -f .runtime/demo.env || python tools/init_local.py .runtime/demo.env'
+  postgres:
+    image: postgres:17-bookworm
+    # Only what deploy/postgres-init.sh needs; the app's own PGHOST and PGUSER would mislead the first start.
+    entrypoint: ['sh', '-c', '. /runtime/demo.env && export PGOWNER_PASSWORD PGPASSWORD PGWORKER_PASSWORD
+      && POSTGRES_PASSWORD="$$PGSUPER_PASSWORD" exec docker-entrypoint.sh postgres']
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - runtime:/runtime:ro
+      - ./deploy/postgres-init.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+    # Over TCP: the first start answers on its socket while the roles are still being made.
+    healthcheck: {test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres'], interval: 3s, retries: 40}
+    depends_on: {setup: {condition: service_completed_successfully}}
+  clamav:
+    # The real scanner. It needs over 1 GB of memory and about a minute to load its signatures; until then files wait.
+    image: clamav/clamav:stable
+    volumes: ['clamdata:/var/lib/clamav']
+  migrate:
+    <<: *app
+    command: sh -c 'set -a; . .runtime/demo.env; PGUSER=techmerion_owner; PGPASSWORD="$$PGOWNER_PASSWORD";
+      python manage.py migrate --noinput && psql -v ON_ERROR_STOP=1 -q -f deploy/grants.sql'
+    depends_on: {postgres: {condition: service_healthy}}
+  app:
+    <<: *app
+    command: sh -c 'set -a; . .runtime/demo.env; python manage.py collectstatic --clear --noinput
+      && exec gunicorn config.wsgi:application --no-control-socket --bind 0.0.0.0:8000 --worker-class gthread
+      --workers 1 --threads 8 --access-logfile /dev/null'
+    ports: ['127.0.0.1:8000:8000']
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-H', 'Host: localhost', 'http://127.0.0.1:8000/health/']
+      interval: 5s
+      retries: 24
+    depends_on: {migrate: {condition: service_completed_successfully}}
+  worker:
+    <<: *app
+    command: sh -c 'set -a; . .runtime/demo.env; exec python manage.py procrastinate worker'
+    depends_on: {migrate: {condition: service_completed_successfully}}
+  sweep:
+    <<: *app
+    # The only process that may list business ids (service_business_directory): the worker role.
+    command: sh -c 'set -a; . .runtime/demo.env; PGUSER=techmerion_worker; PGPASSWORD="$$PGWORKER_PASSWORD";
+      exec python manage.py sweep --loop'
+    depends_on: {migrate: {condition: service_completed_successfully}}
+  welcome:
+    <<: *app
+    command: sh -c 'set -a; . .runtime/demo.env; exec python manage.py seed_demo'
+    depends_on: {app: {condition: service_healthy}}
+volumes: {runtime: {}, pgdata: {}, clamdata: {}}

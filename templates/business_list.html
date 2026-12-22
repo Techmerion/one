@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Επιλέξτε χώρο{% endblock %}
+{% block content %}
+<div class="page-title"><h1>Επιλέξτε επιχείρηση.</h1><p>Κάθε χώρος έχει ξεχωριστά δεδομένα και δικαιώματα.</p>{% if is_office %}<p><a href="/office/">Όλοι οι πελάτες και ό,τι περιμένει το γραφείο →</a></p>{% endif %}</div><div class="cards">{% for item in businesses %}<a class="card" href="/b/{{ item.id }}/"><h2>{{ item.name }}</h2><small class="muted">ΑΦΜ {{ item.afm }}</small><span>Άνοιγμα χώρου →</span></a>{% empty %}<p>Δεν υπάρχει ενεργός χώρος. Επικοινωνήστε με το γραφείο.</p>{% endfor %}</div>
+{% endblock %}

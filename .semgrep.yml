@@ -1,0 +1,60 @@
+rules:
+  - id: python-no-eval
+    languages: [python]
+    severity: ERROR
+    message: Do not execute user-controlled code.
+    patterns:
+      - pattern-either:
+          - pattern: eval(...)
+          - pattern: exec(...)
+  - id: python-no-shell-true
+    languages: [python]
+    severity: ERROR
+    message: Use a fixed argv list, not shell interpolation.
+    pattern: subprocess.$FUNC(..., shell=True, ...)
+  - id: python-no-disabled-tls
+    languages: [python]
+    severity: ERROR
+    message: TLS verification must not be disabled.
+    pattern: $CLIENT.$METHOD(..., verify=False, ...)
+  - id: python-no-is-staff-auth
+    languages: [python]
+    severity: ERROR
+    message: "TENANT-03: Office authority must come from core.policy.office_capability, never Person.is_staff."
+    paths:
+      include:
+        - apps/
+        - core/
+      exclude:
+        - "**/migrations/"
+    pattern: $OBJ.is_staff
+  - id: python-no-webauthn-import
+    languages: [python]
+    severity: ERROR
+    message: "DEVICE-01: Passkeys/WebAuthn are retired; sign-in uses device key + 6-digit PIN only."
+    paths:
+      include:
+        - apps/
+        - core/
+        - config/
+    pattern-either:
+      - pattern: import webauthn
+      - pattern: import webauthn.$MODULE
+      - pattern: from webauthn import $NAME
+      - pattern: from webauthn.$MODULE import $NAME
+  - id: python-no-raw-urlopen-in-connector
+    languages: [python]
+    severity: ERROR
+    message: "KEY-05: Connector must use _OPENER (which blocks redirects) instead of urllib.request.urlopen."
+    paths:
+      include:
+        - tools/office_mcp.py
+    pattern: urllib.request.urlopen(...)
+  - id: python-no-raw-sql-interpolation
+    languages: [python]
+    severity: ERROR
+    message: "TENANT-01: Never interpolate values into raw SQL queries; use parameterized queries."
+    pattern-either:
+      - pattern: $QS.raw(f"...")
+      - pattern: $QS.raw($SQL % ...)
+      - pattern: $QS.raw($SQL.format(...))

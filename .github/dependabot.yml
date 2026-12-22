@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # GitHub Actions only. Every action is pinned to a full commit SHA with a version comment; Dependabot proposes
+  # the new SHA and keeps the comment. pip is deliberately not enabled: requirements.lock is produced by
+  # tools/lock_dependencies.sh (uv, universal, hashes for all wheels) plus a pip-audit review, which Dependabot cannot reproduce.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: '05:00'
+      timezone: UTC
+    open-pull-requests-limit: 5

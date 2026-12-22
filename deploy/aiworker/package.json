@@ -1,0 +1,8 @@
+{
+  "name": "techmerion-aiworker-cli",
+  "private": true,
+  "description": "The Claude Code CLI used by the AI worker (dgx/backends.py claude_cli). Exact version, locked with integrity hashes.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.283"
+  }
+}

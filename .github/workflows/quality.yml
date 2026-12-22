@@ -1,0 +1,285 @@
+name: Django security and product gates
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, Mondays 04:17 UTC: pip-audit, gitleaks, Semgrep and the other gates run even in a quiet week.
+    - cron: '17 4 * * 1'
+permissions: {contents: read}
+jobs:
+  django-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        # Ephemeral CI service only, published to loopback. No production password or data.
+        env: {POSTGRES_HOST_AUTH_METHOD: trust}
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      clamav:
+        image: clamav/clamav:stable
+        ports: ['127.0.0.1:3310:3310']
+    env:
+      TECHMERION_MODE: test
+      PUBLIC_ORIGIN: http://localhost:8000
+      ALLOWED_HOSTS: localhost,127.0.0.1,testserver
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PGDATABASE: test_techmerion
+      PGTESTDATABASE: test_techmerion
+      PGUSER: techmerion_app
+      CLAMAV_HOST: 127.0.0.1
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: {python-version: '3.13'}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with: {node-version: '22'}
+      - name: Install hash-locked dependencies
+        run: |
+          python -m pip install --require-hashes -r requirements-test.lock
+          # Semgrep is a scanner, not an app dependency: its own virtualenv, so it cannot change the locked set. Pinned,
+          # so a release published today is not what CI runs today; raise it on purpose.
+          python -m venv /tmp/semgrep && /tmp/semgrep/bin/pip install --quiet semgrep==1.182.0
+          npm ci --ignore-scripts
+          npm run build
+          # pg_dump must match the postgres:17 service; Ubuntu ships 16, so use the PostgreSQL apt repository.
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y restic postgresql-client-17 poppler-utils tesseract-ocr tesseract-ocr-ell tesseract-ocr-eng
+      - name: Generate disposable CI keys and provision separate roles
+        run: |
+          python - <<'PY'
+          import os,secrets,base64,json
+          values={'DJANGO_SECRET_KEY':secrets.token_urlsafe(48),'DATA_CURRENT_KEY':'v1','DATA_KEYS_JSON':json.dumps({'v1':base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}),'PGOWNER_PASSWORD':secrets.token_urlsafe(32),'PGPASSWORD':secrets.token_urlsafe(32),'PGWORKER_PASSWORD':secrets.token_urlsafe(32)}
+          for k,v in values.items():
+              if k!='DATA_CURRENT_KEY': print('::add-mask::'+v)  # keep disposable keys out of later step logs
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              for k,v in values.items(): f.write(k+'='+v+'\n')
+          import psycopg
+          from psycopg import sql
+          with psycopg.connect('host=127.0.0.1 user=postgres dbname=postgres',autocommit=True) as c:
+              for name,key in [('techmerion_owner','PGOWNER_PASSWORD'),('techmerion_app','PGPASSWORD'),('techmerion_worker','PGWORKER_PASSWORD')]:
+                  c.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD {}').format(sql.Identifier(name),sql.Literal(values[key])))
+              c.execute('GRANT techmerion_app TO techmerion_worker')  # background jobs: app rights plus the service directory
+              c.execute('CREATE DATABASE test_techmerion OWNER techmerion_owner')
+          with psycopg.connect('host=127.0.0.1 user=postgres dbname=test_techmerion',autocommit=True) as c:
+              c.execute('REVOKE CREATE ON SCHEMA public FROM PUBLIC')
+              c.execute('ALTER SCHEMA public OWNER TO techmerion_owner')
+              c.execute('GRANT USAGE ON SCHEMA public TO techmerion_app')
+              c.execute('ALTER DEFAULT PRIVILEGES FOR ROLE techmerion_owner IN SCHEMA public GRANT SELECT,INSERT,UPDATE,DELETE ON TABLES TO techmerion_app')
+              c.execute('ALTER DEFAULT PRIVILEGES FOR ROLE techmerion_owner IN SCHEMA public GRANT USAGE,SELECT ON SEQUENCES TO techmerion_app')
+          PY
+      - name: Wait for actual ClamAV definitions
+        run: |
+          python - <<'PY'
+          import time
+          from apps.documents.clamav import Scanner
+          for attempt in range(120):
+              try:
+                  assert Scanner('127.0.0.1',3310).ping()=='PONG';break
+              except Exception:time.sleep(5)
+          else:raise RuntimeError('ClamAV did not start; this gate is not skipped')
+          PY
+      - name: Compile check
+        run: |
+          mkdir -p docs/evidence/ci
+          python -m compileall -q apps core config dgx tools
+      - name: Lint and format (ruff)
+        run: |
+          ruff check .
+          ruff format --check .
+      - name: Static architecture and contract invariants
+        run: python tools/check_invariants.py
+      - name: Real PostgreSQL gates (migrations, grants, drift, runtime role)
+        run: bash tools/run_postgres_checks.sh
+      - name: Real local encrypted backup and restore
+        run: |
+          set -o pipefail
+          python -m tools.ci_backup_restore | tee docs/evidence/ci/backup-restore.txt
+      - name: Rule tests as the runtime role (tests/rules, tests/races)
+        run: |
+          set -o pipefail
+          python -m pytest tests -q -p no:logging | tee docs/evidence/ci/tests.txt
+      - name: PDF actions and the real background browser reader
+        run: |
+          npx playwright install --with-deps chromium
+          node tools/check_pdf_reader.mjs --output docs/evidence/ci/pdf-browser
+      - name: Semgrep local rules
+        if: always()
+        run: |
+          # A rule that does not parse is passed over and the scan still ends 0. The rule file is validated first, so a broken rule fails the run.
+          /tmp/semgrep/bin/semgrep --validate --config .semgrep.yml --metrics off
+          /tmp/semgrep/bin/semgrep scan --config .semgrep.yml --error --metrics off --json-output=docs/evidence/ci/semgrep.json apps core config dgx tools
+      - name: Dependency audit
+        if: always()
+        run: |
+          # Every lock that is installed somewhere: the image, CI/test, the DGX worker.
+          pip-audit --require-hashes -r requirements.lock --format json --output docs/evidence/ci/pip-audit.json
+          pip-audit --require-hashes -r requirements-test.lock --format json --output docs/evidence/ci/pip-audit-test.json
+          pip-audit --require-hashes -r dgx/requirements.lock --format json --output docs/evidence/ci/pip-audit-dgx.json
+          # The PDF reader (pdf.js) shows client uploads in the office's browser: the one JavaScript package users get.
+          npm audit --omit=dev --audit-level=high
+      - name: Gitleaks source scan
+        if: always()
+        run: |
+          # Scan exactly the committed files: the workspace also holds ignored, generated files (node_modules,
+          # built vendor bundles, test ciphertext) that are not part of the repository. -v lists file and rule;
+          # --redact keeps any value out of the log.
+          mkdir -p /tmp/tracked && git archive HEAD | tar -x -C /tmp/tracked
+          docker run --rm -v "/tmp/tracked:/src:ro" zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f detect --source=/src --no-git --redact -v --exit-code=1
+      - name: OWASP ZAP anonymous baseline
+        if: always()
+        run: |
+          python manage.py collectstatic --noinput > /dev/null
+          gunicorn config.wsgi:application --bind 127.0.0.1:8000 --workers 2 >/tmp/techmerion-zap.txt 2>&1 &
+          SERVER_PID=$!; trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl --fail -s http://127.0.0.1:8000/health/ && break || sleep 2; done
+          curl --fail -s http://127.0.0.1:8000/health/ || { cat /tmp/techmerion-zap.txt; exit 1; }
+          mkdir -p docs/evidence/ci/zap && chmod 777 docs/evidence/ci/zap && cp tools/zap-rules.tsv docs/evidence/ci/zap/
+          docker run --rm --network host -v "$PWD/docs/evidence/ci/zap:/zap/wrk:rw" zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af zap-baseline.py -t http://127.0.0.1:8000 -c zap-rules.tsv -r report.html -J report.json
+      # Evidence only: the gates above are the checks, and a refused upload does not turn a passing build red.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: raw-quality-evidence
+          path: docs/evidence/ci/
+          retention-days: 5
+  image-canary:
+    # Build the real image from a workspace that holds fake secrets in the usual places (.env, .runtime,
+    # a key file) and prove that none of them reaches ANY image layer, not only the final filesystem.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Build with planted canaries and scan every layer
+        run: |
+          set -euo pipefail
+          CANARY="TECHMERION-CANARY-$(openssl rand -hex 16)"
+          printf 'SECRET_KEY=%s\nPGPASSWORD=%s\n' "$CANARY" "$CANARY" > .env
+          printf 'X=%s\n' "$CANARY" > .env.production
+          mkdir -p .runtime/ciphertext && printf '%s' "$CANARY" > .runtime/keyring.json
+          printf '%s' "$CANARY" > deploy/canary.key
+          docker build -f deploy/Dockerfile -t techmerion-canary:ci .
+          # The AI worker is the app image plus the locked Claude CLI and dgx/: built here, so its layers are scanned too.
+          docker build -f deploy/aiworker.Dockerfile --build-arg PORTAL_IMAGE=techmerion-canary:ci -t techmerion-aiworker:ci .
+          docker save techmerion-canary:ci techmerion-aiworker:ci -o /tmp/image.tar
+          mkdir -p /tmp/image && tar -xf /tmp/image.tar -C /tmp/image
+          found=0
+          # grep reads each (decompressed) file itself. A pipe into `grep -q` lost early matches under
+          # pipefail (the producer died of SIGPIPE), and any read or decompression failure stops the job.
+          while IFS= read -r -d '' blob; do
+            scan="$blob"
+            if gzip -t "$blob" 2>/dev/null; then
+              scan="$(mktemp)"; gzip -dc "$blob" > "$scan" || { echo "Cannot decompress $blob"; exit 1; }
+            fi
+            if grep -a -q -F -e "$CANARY" "$scan"; then echo "Canary found in image blob $blob"; found=1
+            elif [ $? -ne 1 ]; then echo "Cannot scan $blob"; exit 1; fi
+            if [ "$scan" != "$blob" ]; then rm -f "$scan"; fi
+          done < <(find /tmp/image -type f -print0)
+          rm -f .env .env.production .runtime/keyring.json deploy/canary.key
+          test "$found" = 0
+          echo "No canary in $(find /tmp/image -type f | wc -l) image files"
+      - name: Image runs the locked dependency set
+        run: |
+          docker run --rm --entrypoint python techmerion-canary:ci -m pip check
+          docker run --rm --entrypoint id techmerion-canary:ci | grep -q 'uid=10001'
+          docker run --rm --entrypoint python techmerion-canary:ci -m pip list --format json > image-packages.json
+          docker run --rm --entrypoint id techmerion-aiworker:ci | grep -q 'uid=10001'
+          docker run --rm --entrypoint /opt/claude/node_modules/.bin/claude techmerion-aiworker:ci --version
+      - name: Backup runtime has pg_dump 17 and restic
+        run: |
+          set -euo pipefail
+          docker build -f deploy/backup.Dockerfile --build-arg PORTAL_IMAGE=techmerion-canary:ci -t techmerion-backup:ci .
+          docker run --rm --entrypoint pg_dump techmerion-backup:ci --version | tee /dev/stderr | grep -q ' 17\.'
+          docker run --rm --entrypoint restic techmerion-backup:ci version
+          docker run --rm --entrypoint id techmerion-backup:ci | grep -q 'uid=10002'
+          docker run --rm --entrypoint python techmerion-backup:ci -m tools.backup --work /work/x --dry-run
+      # Evidence only, as above: a refused upload does not fail the build.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        continue-on-error: true
+        with:
+          name: image-package-inventory
+          path: image-packages.json
+          retention-days: 5
+  e2e-browser:
+    # Full 30-journey Playwright + axe-core browser suite in release mode. Runs on manual workflow_dispatch and
+    # release-* tags so every release candidate exercises live browser journeys without slowing ordinary pushes.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/release-')
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env: {POSTGRES_HOST_AUTH_METHOD: trust}
+        ports: ['127.0.0.1:5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      TECHMERION_MODE: test
+      TECHMERION_E2E: '1'
+      TECHMERION_RELEASE: '1'
+      TECHMERION_E2E_EXTERNAL_PG: '1'
+      PGHOST: 127.0.0.1
+      PGPORT: '5432'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with: {python-version: '3.13'}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020  # v4.4.0
+        with: {node-version: '22'}
+      - name: Install hash-locked dependencies, PostgreSQL 17 client and Playwright browser
+        run: |
+          python -m pip install --require-hashes -r requirements-test.lock
+          npm ci --ignore-scripts
+          npm run build
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y postgresql-client-17
+          python -m playwright install --with-deps chromium
+      - name: Generate disposable CI keys and provision separate roles
+        run: |
+          python - <<'PY'
+          import os,secrets,base64,json,psycopg
+          from psycopg import sql
+          values={'DJANGO_SECRET_KEY':secrets.token_urlsafe(48),'DATA_CURRENT_KEY':'v1','DATA_KEYS_JSON':json.dumps({'v1':base64.urlsafe_b64encode(secrets.token_bytes(32)).decode()}),'PGOWNER_PASSWORD':secrets.token_urlsafe(32),'PGPASSWORD':secrets.token_urlsafe(32),'PGWORKER_PASSWORD':secrets.token_urlsafe(32)}
+          for k,v in values.items():
+              if k!='DATA_CURRENT_KEY': print('::add-mask::'+v)
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              for k,v in values.items(): f.write(k+'='+v+'\n')
+          with psycopg.connect('host=127.0.0.1 user=postgres dbname=postgres',autocommit=True) as c:
+              for name,key in [('techmerion_owner','PGOWNER_PASSWORD'),('techmerion_app','PGPASSWORD'),('techmerion_worker','PGWORKER_PASSWORD')]:
+                  c.execute(sql.SQL('CREATE ROLE {} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD {}').format(sql.Identifier(name),sql.Literal(values[key])))
+              c.execute('GRANT techmerion_app TO techmerion_worker')
+          PY
+      - name: Run release-mode E2E journeys and axe-core checks
+        run: python tests/e2e/run.py -p no:logging
+  demo:
+    # The README's one command, as a stranger runs it: a fresh checkout and nothing else.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - name: Start the demo
+        run: docker compose up --build --detach
+      - name: Three sign-in links, a page, and a scanned report waiting for a person
+        run: |
+          set -euo pipefail
+          test "$(docker compose logs welcome | grep -c /activate/)" = 3
+          curl --fail -s http://localhost:8000/health/
+          curl --fail -s http://localhost:8000/privacy/ | grep -q 'δεν χρησιμοποιεί τεχνητή νοημοσύνη'
+          for i in $(seq 1 60); do
+            state="$(docker compose exec -T postgres psql -U postgres -d techmerion -Atc 'SELECT status FROM publishing_submission')"
+            [ "$state" = ready ] && break; sleep 5
+          done
+          test "$state" = ready
+      - name: A second start keeps the data and gives new links
+        run: |
+          set -euo pipefail
+          docker compose down && docker compose up --detach
+          test "$(docker compose logs welcome | grep -c /activate/)" = 3
+          test "$(docker compose exec -T postgres psql -U postgres -d techmerion -Atc 'SELECT count(*) FROM businesses_business')" = 2
+      - name: Logs of a failed run
+        if: failure()
+        run: docker compose ps --all; docker compose logs --tail 60

@@ -1,0 +1,4 @@
+10010	IGNORE	(Cookie No HttpOnly: only csrftoken, which the page script must read to send the CSRF header; session and device cookies are HttpOnly)
+10049	IGNORE	(Non-Storable Content: intentional, every private page is Cache-Control: no-store)
+10112	IGNORE	(Session Management Response Identified: informational)
+10027	IGNORE	(Information Disclosure - Suspicious Comments: the comments in our own scripts are reviewed with the code and hold no secrets (Gitleaks checks every file, and no secret depends on the code being private); the rule failed CI on ordinary words such as FROM or USER in a comment)

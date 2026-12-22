@@ -1,0 +1,28 @@
+__pycache__/
+*.py[cod]
+*.pid
+*.log
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.runtime/
+node_modules/
+*.sqlite3
+*.db
+.env
+.env.*
+!.env.example
+media/
+staticfiles/
+var/
+.DS_Store
+Thumbs.db
+static/vendor/
+
+# What the tools build
+/build/
+
+# End-to-end screenshots: made by each run of tests/e2e (26 MB), never committed; axe.json is.
+docs/evidence/e2e/*.png

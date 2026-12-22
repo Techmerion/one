@@ -1,0 +1,12 @@
+# Direct dependencies. Installs use the hash lock requirements.lock, regenerated with tools/lock_dependencies.sh.
+Django==5.2.20
+procrastinate>=3.5,<4
+psycopg[binary]>=3.2,<4
+django-storages[s3]>=1.14,<2
+cryptography>=50.0.2,<51
+pypdf>=7.3.1,<8
+openpyxl>=3.1,<4
+defusedxml>=0.7,<1
+httpx>=0.28,<1
+whitenoise>=6.9,<7
+gunicorn>=23,<26

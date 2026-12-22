@@ -1,0 +1,8 @@
+[Unit]
+Description=Alert the office that %i failed
+[Service]
+Type=oneshot
+# alert.env: ALERT_URL, an https endpoint of the chosen alerting service.
+EnvironmentFile=/run/techmerion/alert.env
+# A failed backup's alert must survive the endpoint being briefly down: up to six tries over about five minutes.
+ExecStart=/bin/sh -c 'test -n "$ALERT_URL" && /usr/bin/curl -fsS -m 10 --retry 5 --retry-delay 60 --retry-all-errors --data-urlencode "unit=%i" "$ALERT_URL"'

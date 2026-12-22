@@ -1,0 +1,5 @@
+{% extends "base.html" %}
+{% block title %}Τι έρχεται{% endblock %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">ΕΝΗΜΕΡΩΣΗ ΓΙΑ ΤΗ ΔΙΚΗ ΣΑΣ ΕΠΙΧΕΙΡΗΣΗ</span><h1>Τι έρχεται.</h1><p>Αλλαγές, προθεσμίες και ευκαιρίες σε μία ενιαία ροή.</p></div><div class="stack reading">{% for row in items %}<article class="card" id="update-{{ row.item.id }}"><span class="badge">{% if row.item.kind == 'funding' %}Χρηματοδότηση & ευκαιρίες{% else %}Ενημέρωση{% endif %}</span><h2>{{ row.item.title }}</h2><p class="preserve">{{ row.body }}</p><p class="match-reason">Γιατί σας αφορά: {{ row.reason }}</p>{% if row.item.source_url %}<p class="muted">Πηγή: {{ row.item.source_url }}</p>{% endif %}{% if "messages" in membership.rights %}<a href="/b/{{ business.id }}/messages/">Ρωτήστε το γραφείο →</a>{% endif %}</article>{% empty %}<div class="card">Δεν υπάρχει νέα ενημέρωση για τα χαρακτηριστικά της επιχείρησής σας.</div>{% endfor %}</div>
+{% endblock %}

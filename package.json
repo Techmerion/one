@@ -1,0 +1,14 @@
+{
+  "name": "techmerion-one-ui",
+  "private": true,
+  "scripts": {
+    "build": "node tools/build_frontend.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^6.4.299"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.10.0",
+    "playwright": "^1.57.0"
+  }
+}

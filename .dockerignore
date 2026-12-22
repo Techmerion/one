@@ -1,0 +1,19 @@
+# Build context hygiene (the Dockerfile also copies an explicit allowlist).
+.env
+.env.*
+!.env.example
+.runtime/
+.venv/
+venv/
+node_modules/
+static/vendor/
+staticfiles/
+media/
+.git/
+tests/
+docs/
+!docs/SCOPED_TABLES.json
+**/__pycache__/
+*.pyc
+*.key
+*.pem

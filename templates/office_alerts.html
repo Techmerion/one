@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Ειδοποιήσεις γραφείου{% endblock %}
+{% block content %}
+<div class="page-title"><span class="eyebrow">ΠΕΛΑΤΗΣ · {{ business.name }}</span><h1>Ειδοποιήσεις γραφείου {% tip "Ό,τι σταμάτησε και θέλει απόφαση από κάποιον του γραφείου. Ο πελάτης δεν τις βλέπει. Τίποτα δεν κλείνει μαζικά: κάθε απόφαση μένει στο ιστορικό μαζί με όσα ελέγξατε." %}</h1></div>
+{% regroup alerts by guide.group as groups %}
+{% for group in groups %}<section class="alert-group" aria-labelledby="group-{{ group.grouper }}"><h2 id="group-{{ group.grouper }}"><span class="kind {{ group.grouper }}">{{ group.list.0.guide.label }}</span> <span class="count">{{ group.list|length }}</span></h2>
+{% for alert in group.list %}<article class="card alert-card {{ group.grouper }}"><div class="section-title"><h3>{{ alert.kind|alert_label }}</h3><small>{{ alert.created_at|date:"d/m/Y H:i" }}</small></div>
+<p>{{ alert.guide.what }}{% if group.grouper == "file" and alert.detail %} <span class="muted">Λόγος: {{ alert.detail|reasons_label }}.</span>{% elif alert.kind == "delivery_unknown" or alert.kind == "delivery_undelivered" %} <span class="muted">Με {{ alert.detail|channel_label }}.</span>{% endif %}</p>
+{% if alert.subject_name %}<p class="muted">{{ alert.subject_name }}</p>{% endif %}
+<div class="what-next"><strong>Τι κάνετε</strong>{{ alert.guide.todo }}{% if alert.place %} <a href="{{ alert.place.path }}">{{ alert.place.label }} →</a>{% endif %}</div>
+{% if alert.actions %}<form method="post" action="/b/{{ business.id }}/office/alerts/{{ alert.id }}/act/" data-async>{% csrf_token %}<label>Τι ελέγξατε {% tip "Μένει στο ιστορικό του πελάτη, ώστε όποιος το δει μετά να ξέρει τι έγινε." %}<textarea name="note" rows="2" maxlength="2000"></textarea></label><div class="actions">{% for action in alert.actions %}<button name="action" value="{{ action }}" class="secondary">{{ action|action_label }}</button>{% endfor %}</div></form>{% else %}<p class="muted">Κλείνει μόνο του όταν τακτοποιηθεί.</p>{% endif %}</article>{% endfor %}</section>
+{% empty %}<p class="card empty">Καμία ανοιχτή ειδοποίηση. Ό,τι σταματήσει θα φανεί εδώ.</p>{% endfor %}
+{% if recent %}<h2 class="list-heading">Πρόσφατα κλεισμένες</h2><div class="table-wrap" tabindex="0" role="region" aria-label="Κλεισμένες ειδοποιήσεις"><table><thead><tr><th>Είδος</th><th>Απόφαση</th><th>Πότε</th></tr></thead><tbody>{% for alert in recent %}<tr><td>{{ alert.kind|alert_label }}</td><td>{{ alert.resolution|action_label }}</td><td>{{ alert.resolved_at|date:"d/m/Y H:i" }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+{% endblock %}
