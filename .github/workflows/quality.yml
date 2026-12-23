@@ -141,7 +141,7 @@ jobs:
           mkdir -p docs/evidence/ci/zap && chmod 777 docs/evidence/ci/zap && cp tools/zap-rules.tsv docs/evidence/ci/zap/
           docker run --rm --network host -v "$PWD/docs/evidence/ci/zap:/zap/wrk:rw" zaproxy/zap-stable:2.17.0@sha256:9624669db72f54d86c4b46a7064518bd9bf79d8c61a4c31befa9923489f328af zap-baseline.py -t http://127.0.0.1:8000 -c zap-rules.tsv -r report.html -J report.json
       # Evidence only: the gates above are the checks, and a refused upload does not turn a passing build red.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         continue-on-error: true
         with:
@@ -198,7 +198,7 @@ jobs:
           docker run --rm --entrypoint id techmerion-backup:ci | grep -q 'uid=10002'
           docker run --rm --entrypoint python techmerion-backup:ci -m tools.backup --work /work/x --dry-run
       # Evidence only, as above: a refused upload does not fail the build.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always()
         continue-on-error: true
         with:
