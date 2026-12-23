@@ -1877,7 +1877,9 @@ def test_ocr_reads_a_report_printed_as_a_picture(tmp_path):
     from tests.support.content import pictured_pdf
 
     # A report with words, drawn by the server's own tool and put back into a PDF as one picture.
-    (tmp_path / "words.pdf").write_bytes(pdf(("AFM 094000001 period 2026-09", "TOTAL 1234")))
+    (tmp_path / "words.pdf").write_bytes(
+        pdf(("AFM 094000001 period 2026-09 SYNTHETIC REPORT OF THE MONTH TOTAL 1234",))
+    )
     subprocess.run(
         ["pdftoppm", "-gray", "-r", "150", "-singlefile", "words.pdf", "page"], cwd=tmp_path, check=True
     )
