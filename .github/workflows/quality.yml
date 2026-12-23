@@ -266,9 +266,11 @@ jobs:
       - name: Three sign-in links, a page, and a scanned report waiting for a person
         run: |
           set -euo pipefail
+          # The links are printed by a container that starts last: wait until it has finished.
+          test "$(docker wait "$(docker compose ps --all --quiet welcome)")" = 0
           test "$(docker compose logs welcome | grep -c /activate/)" = 3
           curl --fail -s http://localhost:8000/health/
-          curl --fail -s http://localhost:8000/privacy/ | grep -q 'δεν χρησιμοποιεί τεχνητή νοημοσύνη'
+          curl --fail -s http://localhost:8000/privacy/ | grep -c 'δεν χρησιμοποιεί τεχνητή νοημοσύνη'
           for i in $(seq 1 60); do
             state="$(docker compose exec -T postgres psql -U postgres -d techmerion -Atc 'SELECT status FROM publishing_submission')"
             [ "$state" = ready ] && break; sleep 5
@@ -278,6 +280,8 @@ jobs:
         run: |
           set -euo pipefail
           docker compose down && docker compose up --detach
+          # The links are printed by a container that starts last: wait until it has finished.
+          test "$(docker wait "$(docker compose ps --all --quiet welcome)")" = 0
           test "$(docker compose logs welcome | grep -c /activate/)" = 3
           test "$(docker compose exec -T postgres psql -U postgres -d techmerion -Atc 'SELECT count(*) FROM businesses_business')" = 2
       - name: Logs of a failed run
